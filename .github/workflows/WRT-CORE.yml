@@ -240,13 +240,42 @@ jobs:
             cat $GITHUB_WORKSPACE/Config/$WRT_CONFIG.txt $GITHUB_WORKSPACE/Config/GENERAL_AX6600.txt ${WRT_EXTRA_CONFIG:+$GITHUB_WORKSPACE/${WRT_EXTRA_CONFIG#./}} >> .config
           fi
 
-          $GITHUB_WORKSPACE/Scripts/Settings.sh
-          $GITHUB_WORKSPACE/.github/scripts/prepare-build-host.sh
+          # 统一包装：任何一步失败都把输出尾部打出来，否则 ::error:: 里只有 exit code
+          run_step() {
+            desc="$1"; logf="$2"; shift 2
+            set +e
+            "$@" >"$logf" 2>&1
+            rc=$?
+            set -e
+            if [ "$rc" -ne 0 ]; then
+              echo "::error::${desc} 失败（exit ${rc}），输出末尾 60 行："
+              tail -n 60 "$logf" | sed 's/^/    | /'
+              return "$rc"
+            fi
+            tail -n 2 "$logf" | sed 's/^/    | /'
+          }
+
+          echo "=== 检查 package/ 下的断链（feeds 安装失败会导致 make 扫描时报 exit 2）==="
+          BROKEN_LINKS=$(find package -maxdepth 4 -xtype l 2>/dev/null | sort || true)
+          if [ -n "$BROKEN_LINKS" ]; then
+            echo "::error::发现断链的包符号链接，feeds 未正确安装："
+            echo "$BROKEN_LINKS"
+          else
+            echo "  [OK] package/ 下无断链"
+          fi
+
+          echo "=== 记录 feed 版本（便于复现）==="
+          for f in luci packages; do
+            [ -d "feeds/$f" ] && echo "  feeds/$f: $(git -C feeds/$f rev-parse --short HEAD 2>/dev/null || echo unknown)"
+          done
+
+          run_step "Scripts/Settings.sh" /tmp/step-settings.log bash "$GITHUB_WORKSPACE/Scripts/Settings.sh"
+          run_step "prepare-build-host.sh" /tmp/step-host.log bash "$GITHUB_WORKSPACE/.github/scripts/prepare-build-host.sh"
 
           cp .config .config.seed
 
-          make defconfig -j$(nproc)
-          make clean -j$(nproc)
+          run_step "make defconfig" /tmp/step-defconfig.log make defconfig -j"$(nproc)"
+          run_step "make clean" /tmp/step-clean.log make clean -j"$(nproc)"
 
           echo "=== 正在执行 .config 配置断言校验 ==="
           FAIL=0
@@ -398,7 +427,15 @@ jobs:
         run: |
           cd ./wrt/
 
-          $GITHUB_WORKSPACE/.github/scripts/collect-build-reports.sh
+          set +e
+          $GITHUB_WORKSPACE/.github/scripts/collect-build-reports.sh > /tmp/step-collect.log 2>&1
+          rc=$?
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::collect-build-reports.sh 失败（exit ${rc}），输出末尾 40 行："
+            tail -n 40 /tmp/step-collect.log | sed 's/^/    | /'
+          fi
+          exit 0
 
       - name: Upload Build Reports
         if: env.WRT_TEST != 'true' && always()
