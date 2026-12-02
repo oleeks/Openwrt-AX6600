@@ -492,3 +492,39 @@ if [ -f "$CONF_FILE" ]; then
 		fi
 	fi
 fi
+
+# =========================================================
+# Docker 网络互通：放行 LAN -> docker0 与 docker compose 自建网桥(br-*) 的转发
+# 背景：fw4 的 docker zone 只包含 docker0，compose 创建的 br-xxxx 不在任何 zone，
+#       默认 forward 策略为 REJECT，导致 LAN 访问 -p 发布的端口超时。
+# =========================================================
+NFT_FORWARD_DIR="./package/base-files/files/usr/share/nftables.d/chain-post/forward"
+mkdir -p "$NFT_FORWARD_DIR"
+
+DOCKER_BRIDGE_NFT="$NFT_FORWARD_DIR/40-docker-bridges.nft"
+cat << 'EOF_DOCKER_BRIDGE' > "$DOCKER_BRIDGE_NFT"
+# 允许 LAN 访问 Docker compose 自建网桥(br-*)上发布的服务
+iifname "br-lan" oifname "br-*" counter accept comment "!fw4: allow lan to docker compose bridges"
+EOF_DOCKER_BRIDGE
+chmod 644 "$DOCKER_BRIDGE_NFT"
+echo "Docker bridge forward rule: $DOCKER_BRIDGE_NFT"
+
+DOCKER_FWD_SCRIPT="./package/base-files/files/etc/uci-defaults/95-docker-forwarding"
+mkdir -p "./package/base-files/files/etc/uci-defaults"
+cat << 'EOF_DOCKER_FWD' > "$DOCKER_FWD_SCRIPT"
+#!/bin/sh
+# 首次启动时补上 lan -> docker 的转发（docker0 上 -p 发布的端口需要它）
+[ -x /sbin/uci ] || exit 0
+[ -n "$IPKG_INSTROOT" ] && exit 0
+
+if ! uci -q show firewall | grep -q "\.dest='docker'"; then
+	uci -q add firewall forwarding >/dev/null 2>&1
+	uci -q set firewall.@forwarding[-1].src='lan'
+	uci -q set firewall.@forwarding[-1].dest='docker'
+	uci -q commit firewall
+fi
+
+exit 0
+EOF_DOCKER_FWD
+chmod +x "$DOCKER_FWD_SCRIPT"
+echo "Docker forwarding uci-defaults: $DOCKER_FWD_SCRIPT"
