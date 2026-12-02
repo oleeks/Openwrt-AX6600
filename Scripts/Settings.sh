@@ -509,6 +509,18 @@ EOF_DOCKER_BRIDGE
 chmod 644 "$DOCKER_BRIDGE_NFT"
 echo "Docker bridge forward rule: $DOCKER_BRIDGE_NFT"
 
+# 同一 docker 网桥内部的容器互访（如 nginx 反代 -> 后端 API）
+# 背景：br_netfilter 已加载且 bridge-nf-call-iptables=1，桥内流量会走 fw4 的 forward 链；
+#       固件未装 iptables，dockerd 无法下发常规的 FORWARD ACCEPT 规则，
+#       于是桥内包被 fw4 默认策略丢弃，表现为 nginx 反代后端 502(connection refused)。
+DOCKER_INTERNAL_NFT="$NFT_FORWARD_DIR/41-docker-internal.nft"
+cat << 'EOF_DOCKER_INTERNAL' > "$DOCKER_INTERNAL_NFT"
+# 允许同一 docker 网桥内容器之间互访（容器间通信不经由宿主路由，但会被 bridge-nf 引入 forward 链）
+iifname "br-*" oifname "br-*" counter accept comment "!fw4: allow traffic inside docker bridges"
+EOF_DOCKER_INTERNAL
+chmod 644 "$DOCKER_INTERNAL_NFT"
+echo "Docker bridge internal rule: $DOCKER_INTERNAL_NFT"
+
 DOCKER_FWD_SCRIPT="./package/base-files/files/etc/uci-defaults/95-docker-forwarding"
 mkdir -p "./package/base-files/files/etc/uci-defaults"
 cat << 'EOF_DOCKER_FWD' > "$DOCKER_FWD_SCRIPT"
