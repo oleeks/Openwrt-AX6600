@@ -68,6 +68,12 @@ if [[ "${WRT_PROFILE^^}" == "PLUS" ]]; then
 	#一代 PassWall 已由 PassWall2 取代，fork 者如需可取消注释，并同步启用 Config/GENERAL_AX6600_PLUS.txt 中对应配置段
 	#UPDATE_PACKAGE "passwall" "Openwrt-Passwall/openwrt-passwall" "main" "pkg"
 	UPDATE_PACKAGE "passwall2" "Openwrt-Passwall/openwrt-passwall2" "main" "pkg"
+	# 旧版 Lua 风格 dockerman（lisaac）：替换 25.12 luci feed 自带的 ucode/JS 版
+	# 两个仓库都是「仓库根 -> applications/collections -> 包」的嵌套结构，且内层包目录与仓库同名，
+	# 用 "pkg" 模式会因 cp 目标已存在而同名嵌套、随后被 rm -rf 一起删掉；不传第 4 个参数，
+	# 让仓库原样留在 package/ 下，由 OpenWrt 的递归包扫描找到内层 Makefile。
+	UPDATE_PACKAGE "dockerman" "lisaac/luci-app-dockerman" "master"
+	UPDATE_PACKAGE "luci-lib-docker" "lisaac/luci-lib-docker" "master"
 	UPDATE_PACKAGE "quickfile" "sbwml/luci-app-quickfile" "main"
 	UPDATE_PACKAGE "ddns-go" "sirpdboy/luci-app-ddns-go" "main"
 	# 分区扩容与网络唤醒：源码仅 PLUS 版拉取，PURE 纯净版不集成
